@@ -119,6 +119,29 @@ impl Db {
         })
     }
 
+    /// Retrouve un compte par son nom, ou le crée s'il n'existe pas.
+    pub fn login(&self, name: &str) -> Result<Account> {
+        let trimmed = name.trim();
+        let existing = self
+            .conn()
+            .query_row(
+                "SELECT id, name, coins FROM accounts WHERE name = ?1",
+                [trimmed],
+                |r| {
+                    Ok(Account {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        coins: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?;
+        match existing {
+            Some(a) => Ok(a),
+            None => self.create_account(trimmed),
+        }
+    }
+
     pub fn account(&self, id: i64) -> Result<Option<Account>> {
         Ok(self
             .conn()
@@ -392,6 +415,16 @@ mod tests {
         db.claim_parcel(1, a.id)?;
         assert!(db.claim_parcel(1, b.id).is_err());
         assert!(db.set_shop(1, b.id, "x", 1, 1, 1.0, 0).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn connexion_par_nom() -> Result<()> {
+        let db = Db::open_in_memory()?;
+        let a = db.login("Guy")?;
+        let b = db.login(" Guy ")?;
+        assert_eq!(a.id, b.id);
+        assert_ne!(db.login("Zoé")?.id, a.id);
         Ok(())
     }
 }

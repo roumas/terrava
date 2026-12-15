@@ -19,6 +19,7 @@ pub fn router(state: AppState) -> Router {
         .route("/time", get(time))
         .route("/accounts", post(create_account))
         .route("/accounts/{id}", get(get_account))
+        .route("/login", post(login))
         .route("/parcels", get(list_parcels))
         .route("/parcels/{id}", get(get_parcel))
         .route("/parcels/{id}/claim", post(claim_parcel))
@@ -62,6 +63,15 @@ async fn create_account(
     Json(body): Json<NewAccount>,
 ) -> ApiResult<crate::protocol::Account> {
     Ok(Json(s.db.create_account(&body.name)?))
+}
+
+/// Connexion par nom (prototype, sans mot de passe) : retrouve le compte ou
+/// le crée.
+async fn login(
+    State(s): State<AppState>,
+    Json(body): Json<NewAccount>,
+) -> ApiResult<crate::protocol::Account> {
+    Ok(Json(s.db.login(&body.name)?))
 }
 
 async fn get_account(
