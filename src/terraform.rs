@@ -12,6 +12,7 @@
 use crate::{
     cadastre::{self, PARCEL_SIZE},
     protocol::TerraformTool,
+    terrain,
 };
 
 /// Nombre de cases par côté de parcelle.
@@ -45,9 +46,45 @@ pub fn flat_patch() -> Vec<f32> {
     vec![0.0; PATCH_RES * PATCH_RES]
 }
 
-/// Relief d'origine d'une parcelle, avant toute modification par un joueur.
-pub fn base_patch(_parcel_id: i64) -> Vec<f32> {
-    flat_patch()
+/// Relief d'origine d'une parcelle, avant toute modification par un joueur :
+/// le relief généré de `terrain` (mêmes points que `Heightmap::generate`).
+pub fn base_patch(parcel_id: i64) -> Vec<f32> {
+    let (ox, oy) = patch_grid_origin(parcel_id);
+    let mut out = Vec::with_capacity(PATCH_RES * PATCH_RES);
+    for j in 0..PATCH_RES {
+        for i in 0..PATCH_RES {
+            out.push(terrain::base_height(
+                (ox + i) as f32 * terrain::TERRAIN_STEP,
+                (oy + j) as f32 * terrain::TERRAIN_STEP,
+            ));
+        }
+    }
+    out
+}
+
+/// Recopie le patch d'une parcelle dans le relief complet de la région.
+pub fn write_patch(map: &mut terrain::Heightmap, parcel_id: i64, heights: &[f32]) {
+    if heights.len() != PATCH_RES * PATCH_RES {
+        return;
+    }
+    let (ox, oy) = patch_grid_origin(parcel_id);
+    for j in 0..PATCH_RES {
+        for i in 0..PATCH_RES {
+            map.set(ox + i, oy + j, heights[idx(i, j)]);
+        }
+    }
+}
+
+/// Extrait le patch d'une parcelle du relief complet de la région.
+pub fn read_patch(map: &terrain::Heightmap, parcel_id: i64) -> Vec<f32> {
+    let (ox, oy) = patch_grid_origin(parcel_id);
+    let mut out = Vec::with_capacity(PATCH_RES * PATCH_RES);
+    for j in 0..PATCH_RES {
+        for i in 0..PATCH_RES {
+            out.push(map.get(ox + i, oy + j));
+        }
+    }
+    out
 }
 
 fn idx(i: usize, j: usize) -> usize {
@@ -138,6 +175,26 @@ mod tests {
         assert!(apply_brush(&mut h, id, TerraformTool::Smooth, cx, cy, 6.0));
         assert!(patch_height_at(&h, id, cx, cy) < peak);
         assert!(apply_brush(&mut h, id, TerraformTool::Lower, cx, cy, 6.0));
+    }
+
+    #[test]
+    fn meme_grille_que_le_relief_genere() {
+        assert_eq!(STEP, terrain::TERRAIN_STEP);
+        assert_eq!(cadastre::GRID as usize * CELLS + 1, terrain::TERRAIN_RES);
+        let mut map = terrain::Heightmap::generate();
+        let id = cadastre::parcel_id(3, 5);
+        let mut patch = base_patch(id);
+        assert_eq!(patch, read_patch(&map, id));
+        apply_brush(
+            &mut patch,
+            id,
+            TerraformTool::Raise,
+            3.0 * 64.0 + 20.0,
+            5.0 * 64.0 + 20.0,
+            6.0,
+        );
+        write_patch(&mut map, id, &patch);
+        assert_eq!(read_patch(&map, id), patch);
     }
 
     #[test]

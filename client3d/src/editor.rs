@@ -10,27 +10,28 @@
 use std::collections::{HashMap, HashSet};
 
 use bevy::{
-    asset::RenderAssetUsages,
     input::mouse::AccumulatedMouseMotion,
-    mesh::{Indices, PrimitiveTopology},
     picking::hover::Hovered,
     prelude::*,
     ui_widgets::{Activate, Button as UiButton},
     window::PrimaryWindow,
 };
 use terrava::{
-    cadastre::{self, PARCEL_SIZE, WORLD_SIZE},
+    cadastre::{self, WORLD_SIZE},
     protocol::{Appearance, ClientMsg, Prim, PrimShape, ServerMsg, TerraformTool},
-    terraform::{self, CELLS, PATCH_RES},
+    terraform,
 };
 
-use crate::{Avatar, CameraRig, Game, HelpText, MainCamera, Net, NetCmd, World3d, shadow};
+use crate::{
+    Avatar, CameraRig, Game, HelpText, MainCamera, Net, NetCmd, World3d,
+    humanoid::AvatarLook,
+    scenery::{TerrainDirty, TerrainMap},
+    shadow,
+};
 
 /// Intervalle minimal entre deux envois pendant un geste continu (glisser
 /// un objet, peindre le terrain).
 const SEND_INTERVAL: f32 = 0.1;
-/// Taille des tuiles de parcelle (un chemin de 3 m les sépare).
-const TILE_SIZE: f32 = PARCEL_SIZE - 3.0;
 
 pub struct EditorPlugin;
 
@@ -38,7 +39,6 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Editor::default())
             .insert_resource(Builds::default())
-            .insert_resource(Relief::default())
             .insert_resource(Inbox::default())
             .add_systems(Startup, setup_editor)
             .add_observer(on_button)
@@ -50,10 +50,8 @@ impl Plugin for EditorPlugin {
                     camera_mouse,
                     build_mouse,
                     terrain_mouse,
-                    rebuild_terrain,
                     sync_prims,
-                    ground_avatars,
-                    dress_avatars,
+                    sync_looks,
                     update_panels,
                 )
                     .chain()
@@ -149,38 +147,6 @@ struct Builds {
     removed: Vec<i64>,
 }
 
-/// Relief des parcelles modifiées.
-#[derive(Resource, Default)]
-pub struct Relief {
-    patches: HashMap<i64, Vec<f32>>,
-    dirty: HashSet<i64>,
-}
-
-impl Relief {
-    /// Hauteur du sol au point (x, y) du monde.
-    pub fn height_at(&self, x: f32, y: f32) -> f32 {
-        if !(0.0..WORLD_SIZE).contains(&x) || !(0.0..WORLD_SIZE).contains(&y) {
-            return 0.0;
-        }
-        let id = cadastre::parcel_at(x, y);
-        match self.patches.get(&id) {
-            Some(h) => tile_height(h, id, x, y),
-            None => 0.0,
-        }
-    }
-}
-
-/// Hauteur affichée d'une tuile : le relief du patch, ramené à 0 sur le
-/// pourtour de la tuile pour rejoindre les chemins sans trou.
-fn tile_height(heights: &[f32], parcel_id: i64, x: f32, y: f32) -> f32 {
-    let (cx, cy) = cadastre::parcel_center(parcel_id);
-    let half = TILE_SIZE / 2.0;
-    if (x - cx).abs() >= half || (y - cy).abs() >= half {
-        return 0.0;
-    }
-    terraform::patch_height_at(heights, parcel_id, x, y)
-}
-
 #[derive(Resource)]
 struct EditorAssets {
     shapes: HashMap<PrimShape, Handle<Mesh>>,
@@ -188,14 +154,6 @@ struct EditorAssets {
     highlight: Handle<StandardMaterial>,
     ring: Handle<Mesh>,
     ring_mat: Handle<StandardMaterial>,
-    // Morceaux d'avatar.
-    torso: Handle<Mesh>,
-    limb: Handle<Mesh>,
-    head: Handle<Mesh>,
-    hair_short: Handle<Mesh>,
-    hair_long: Handle<Mesh>,
-    hat_brim: Handle<Mesh>,
-    hat_top: Handle<Mesh>,
 }
 
 #[derive(Component)]
@@ -206,10 +164,6 @@ struct SelectionBox;
 
 #[derive(Component)]
 struct BrushRing;
-
-/// Corps de l'avatar actuellement dessiné, et l'apparence correspondante.
-#[derive(Component)]
-struct Dressed(Appearance);
 
 #[derive(Component)]
 struct Panel(PanelKind);
@@ -416,13 +370,6 @@ fn setup_editor(
         highlight: unlit(&mut materials, Color::srgba(1.0, 0.85, 0.2, 0.35)),
         ring: meshes.add(Torus::new(0.94, 1.0)),
         ring_mat: unlit(&mut materials, Color::srgba(1.0, 0.95, 0.3, 0.9)),
-        torso: meshes.add(Capsule3d::new(0.22, 0.45)),
-        limb: meshes.add(Capsule3d::new(0.08, 0.6)),
-        head: meshes.add(Sphere::new(0.15)),
-        hair_short: meshes.add(Sphere::new(0.165)),
-        hair_long: meshes.add(Capsule3d::new(0.165, 0.25)),
-        hat_brim: meshes.add(Cylinder::new(0.3, 0.03)),
-        hat_top: meshes.add(Cylinder::new(0.16, 0.22)),
     };
 
     commands.spawn((
@@ -576,7 +523,7 @@ fn setup_editor(
             spawn_button(r, "Aucune", UiAction::HairStyle(0));
             spawn_button(r, "Courte", UiAction::HairStyle(1));
             spawn_button(r, "Longue", UiAction::HairStyle(2));
-            spawn_button(r, "Chapeau", UiAction::HairStyle(3));
+            spawn_button(r, "Chignon", UiAction::HairStyle(3));
         });
         row(p, "Haut", |r| {
             for c in CLOTHES {
@@ -607,7 +554,8 @@ fn setup_editor(
 fn apply_server(
     mut inbox: ResMut<Inbox>,
     mut builds: ResMut<Builds>,
-    mut relief: ResMut<Relief>,
+    mut map: ResMut<TerrainMap>,
+    mut dirty: ResMut<TerrainDirty>,
     mut editor: ResMut<Editor>,
     game: Res<Game>,
 ) {
@@ -626,8 +574,8 @@ fn apply_server(
                     builds.prims.insert(p.id, p);
                 }
                 for patch in terrain {
-                    relief.dirty.insert(patch.parcel_id);
-                    relief.patches.insert(patch.parcel_id, patch.heights);
+                    terraform::write_patch(&mut map.0, patch.parcel_id, &patch.heights);
+                    dirty.0 = true;
                 }
                 editor.my_look = appearance;
                 editor.look_loaded = true;
@@ -660,8 +608,8 @@ fn apply_server(
                 }
             }
             ServerMsg::Terrain { patch } => {
-                relief.dirty.insert(patch.parcel_id);
-                relief.patches.insert(patch.parcel_id, patch.heights);
+                terraform::write_patch(&mut map.0, patch.parcel_id, &patch.heights);
+                dirty.0 = true;
             }
             _ => {}
         }
@@ -731,7 +679,7 @@ fn on_button(
     game: Res<Game>,
     w: Res<World3d>,
     avatars: Query<&Transform, With<Avatar>>,
-    relief: Res<Relief>,
+    relief: Res<TerrainMap>,
 ) {
     let Ok(&action) = actions.get(ev.entity) else {
         return;
@@ -982,7 +930,7 @@ fn ray_plane_y(ray: &Ray3d, y: f32) -> Option<Vec3> {
 
 /// Point du terrain visé par le rayon (marche le long du rayon puis
 /// dichotomie).
-fn ray_terrain(ray: &Ray3d, relief: &Relief) -> Option<Vec3> {
+fn ray_terrain(ray: &Ray3d, relief: &TerrainMap) -> Option<Vec3> {
     let d = *ray.direction;
     let below = |p: Vec3| p.y <= relief.height_at(p.x, p.z);
     let mut prev = ray.origin;
@@ -1122,7 +1070,8 @@ fn terrain_mouse(
     camera: Query<(&Camera, &GlobalTransform), With<MainCamera>>,
     zones: Query<&Hovered, With<UiZone>>,
     mut editor: ResMut<Editor>,
-    mut relief: ResMut<Relief>,
+    mut relief: ResMut<TerrainMap>,
+    mut dirty: ResMut<TerrainDirty>,
     game: Res<Game>,
     net: Res<Net>,
     time: Res<Time>,
@@ -1175,88 +1124,16 @@ fn terrain_mouse(
     }));
     // Prédiction locale : même calcul que le serveur, qui renverra le
     // résultat officiel.
-    let patch = relief
-        .patches
-        .entry(parcel_id)
-        .or_insert_with(|| terraform::base_patch(parcel_id));
-    if terraform::apply_brush(patch, parcel_id, editor.tool, x, y, editor.brush) {
-        relief.dirty.insert(parcel_id);
+    let mut patch = terraform::read_patch(&relief.0, parcel_id);
+    if terraform::apply_brush(&mut patch, parcel_id, editor.tool, x, y, editor.brush) {
+        terraform::write_patch(&mut relief.0, parcel_id, &patch);
+        dirty.0 = true;
     }
 }
 
 // ---------------------------------------------------------------------------
 // Scène : terrain, objets, avatars
 // ---------------------------------------------------------------------------
-
-/// Résolution du maillage d'une tuile (points par côté).
-const TILE_RES: usize = 2 * CELLS + 1;
-
-fn tile_mesh(relief: &Relief, parcel_id: i64) -> Mesh {
-    let (cx, cy) = cadastre::parcel_center(parcel_id);
-    let half = TILE_SIZE / 2.0;
-    let step = TILE_SIZE / (TILE_RES - 1) as f32;
-    let h = |x: f32, y: f32| relief.height_at(x, y);
-    let mut positions = Vec::with_capacity(TILE_RES * TILE_RES);
-    let mut normals = Vec::with_capacity(TILE_RES * TILE_RES);
-    let mut uvs = Vec::with_capacity(TILE_RES * TILE_RES);
-    for j in 0..TILE_RES {
-        for i in 0..TILE_RES {
-            let (u, v) = (-half + i as f32 * step, -half + j as f32 * step);
-            let (x, y) = (cx + u, cy + v);
-            // Le pourtour reste à 0 pour rejoindre les chemins.
-            let edge = i == 0 || j == 0 || i == TILE_RES - 1 || j == TILE_RES - 1;
-            let height = if edge { 0.0 } else { h(x, y) };
-            positions.push([u, height, v]);
-            let e = 0.5;
-            let n = Vec3::new(
-                h(x - e, y) - h(x + e, y),
-                2.0 * e,
-                h(x, y - e) - h(x, y + e),
-            )
-            .normalize();
-            normals.push(n.to_array());
-            uvs.push([
-                i as f32 / (TILE_RES - 1) as f32,
-                j as f32 / (TILE_RES - 1) as f32,
-            ]);
-        }
-    }
-    let mut indices = Vec::with_capacity((TILE_RES - 1) * (TILE_RES - 1) * 6);
-    for j in 0..TILE_RES - 1 {
-        for i in 0..TILE_RES - 1 {
-            let a = (j * TILE_RES + i) as u32;
-            let b = a + TILE_RES as u32;
-            indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
-        }
-    }
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(indices))
-}
-
-fn rebuild_terrain(
-    mut commands: Commands,
-    mut relief: ResMut<Relief>,
-    w: Res<World3d>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
-    if relief.dirty.is_empty() {
-        return;
-    }
-    let dirty: Vec<i64> = relief.dirty.drain().collect();
-    for id in dirty {
-        if let Some(&tile) = w.tiles.get(&id) {
-            let mesh = meshes.add(tile_mesh(&relief, id));
-            commands.entity(tile).insert(Mesh3d(mesh));
-        }
-    }
-    debug_assert_eq!(PATCH_RES, CELLS + 1);
-}
 
 fn material_for(
     assets: &mut EditorAssets,
@@ -1354,104 +1231,43 @@ fn sync_prims(
     }
 }
 
-/// Pose les avatars sur le relief.
-fn ground_avatars(relief: Res<Relief>, mut q: Query<&mut Transform, With<Avatar>>) {
-    for mut t in &mut q {
-        t.translation.y = relief.height_at(t.translation.x, t.translation.z);
+/// Apparence du protocole → apparence du corps humanoïde.
+pub fn avatar_look(a: &Appearance) -> AvatarLook {
+    AvatarLook {
+        skin: a.skin,
+        hair: a.hair,
+        shirt: a.shirt,
+        pants: a.pants,
+        height: 1.8 * a.height,
+        build: a.build.clamp(0.8, 1.3),
+        // Protocole : 0 chauve, 1 court, 2 long, 3 chignon.
+        // humanoid.rs : 0 court, 1 long, 2 chauve, 3 chignon.
+        hair_style: match a.hair_style {
+            0 => 2,
+            1 => 0,
+            2 => 1,
+            _ => 3,
+        },
     }
 }
 
-/// (Re)construit le corps des avatars dont l'apparence a changé.
-fn dress_avatars(
+/// Tient le corps des avatars à jour : apparence reçue du serveur pour les
+/// autres, apparence en cours d'édition pour soi.
+fn sync_looks(
     mut commands: Commands,
     editor: Res<Editor>,
-    mut assets: ResMut<EditorAssets>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    q: Query<(Entity, &Avatar, Option<&Dressed>)>,
+    q: Query<(Entity, &Avatar, Option<&AvatarLook>)>,
 ) {
-    for (e, avatar, dressed) in &q {
+    for (e, avatar, current) in &q {
         let look = if avatar.is_me && editor.look_loaded {
             &editor.my_look
         } else {
             &avatar.look
         };
-        if dressed.is_some_and(|d| &d.0 == look) {
-            continue;
+        let wanted = avatar_look(look);
+        if current != Some(&wanted) {
+            commands.entity(e).insert(wanted);
         }
-        let mut m = |c| material_for(&mut assets, &mut materials, c);
-        let (skin, hair, shirt, pants) = (m(look.skin), m(look.hair), m(look.shirt), m(look.pants));
-        let a = &*assets;
-        let b = look.build;
-        let mut parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>, Transform)> = vec![
-            // Jambes.
-            (
-                a.limb.clone(),
-                pants.clone(),
-                Transform::from_xyz(-0.1 * b, 0.40, 0.0).with_scale(Vec3::new(b, 1.0, b)),
-            ),
-            (
-                a.limb.clone(),
-                pants.clone(),
-                Transform::from_xyz(0.1 * b, 0.40, 0.0).with_scale(Vec3::new(b, 1.0, b)),
-            ),
-            // Torse et bras.
-            (
-                a.torso.clone(),
-                shirt.clone(),
-                Transform::from_xyz(0.0, 1.1, 0.0).with_scale(Vec3::new(b, 0.8, 0.75 * b)),
-            ),
-            (
-                a.limb.clone(),
-                shirt.clone(),
-                Transform::from_xyz(-0.3 * b, 1.08, 0.0)
-                    .with_rotation(Quat::from_rotation_z(-0.12))
-                    .with_scale(Vec3::new(b, 0.95, b)),
-            ),
-            (
-                a.limb.clone(),
-                shirt,
-                Transform::from_xyz(0.3 * b, 1.08, 0.0)
-                    .with_rotation(Quat::from_rotation_z(0.12))
-                    .with_scale(Vec3::new(b, 0.95, b)),
-            ),
-            // Tête (le visage regarde vers -Z).
-            (a.head.clone(), skin, Transform::from_xyz(0.0, 1.62, 0.0)),
-        ];
-        match look.hair_style {
-            1 => parts.push((
-                a.hair_short.clone(),
-                hair,
-                Transform::from_xyz(0.0, 1.65, 0.03),
-            )),
-            2 => parts.push((
-                a.hair_long.clone(),
-                hair,
-                Transform::from_xyz(0.0, 1.58, 0.04),
-            )),
-            3 => {
-                parts.push((
-                    a.hat_brim.clone(),
-                    hair.clone(),
-                    Transform::from_xyz(0.0, 1.74, 0.0),
-                ));
-                parts.push((a.hat_top.clone(), hair, Transform::from_xyz(0.0, 1.86, 0.0)));
-            }
-            _ => {}
-        }
-        let mut ec = commands.entity(e);
-        ec.despawn_related::<Children>();
-        ec.insert(Dressed(look.clone()));
-        ec.with_children(|c| {
-            c.spawn((
-                Transform::from_scale(Vec3::splat(look.height)),
-                Visibility::default(),
-            ))
-            .with_children(|body| {
-                for (mesh, mat, t) in parts {
-                    body.spawn((Mesh3d(mesh), MeshMaterial3d(mat), t));
-                }
-            });
-        });
     }
 }
 

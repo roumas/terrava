@@ -10,8 +10,11 @@
 //! et corrige en douceur sa position avec les instantanés reçus (5 par
 //! seconde).
 
+mod capture;
 mod editor;
+mod humanoid;
 mod net;
+mod scenery;
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -28,12 +31,14 @@ use bevy::{
     prelude::*,
 };
 use terrava::{
-    cadastre::{self, GRID, PARCEL_SIZE, WORLD_SIZE},
+    cadastre::{self, GRID, WORLD_SIZE},
     protocol::{Account, Appearance, ClientMsg, Parcel, ParcelView, ServerMsg},
 };
 use tokio::sync::mpsc;
 
+use humanoid::HumanoidPlugin;
 use net::{NetCmd, NetEvent};
+use scenery::{Grounded, ParcelBorder, SceneryPlugin, TerrainMap};
 
 const WALK_SPEED: f32 = 5.0;
 const RUN_SPEED: f32 = 10.0;
@@ -56,12 +61,7 @@ fn main() {
             }),
             ..default()
         }))
-        .insert_resource(ClearColor(Color::srgb(0.62, 0.80, 0.95)))
-        .insert_resource(GlobalAmbientLight {
-            color: Color::WHITE,
-            brightness: 400.0,
-            ..default()
-        })
+        .add_plugins((SceneryPlugin, HumanoidPlugin, capture::CapturePlugin))
         .insert_resource(Net {
             tx,
             rx: Mutex::new(rx),
@@ -228,6 +228,7 @@ fn setup(
     mut fonts: ResMut<Assets<Font>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    terrain: Res<TerrainMap>,
 ) {
     // La police par défaut de Bevy n'a pas les accents : on la remplace par
     // Inter (licence OFL, voir assets/OFL.txt), intégrée au binaire.
@@ -236,6 +237,13 @@ fn setup(
         Font::from_bytes(include_bytes!("../assets/Inter-Medium.otf").to_vec()),
     );
 
+    // Limites de parcelle : vert (libre), or (à moi), violet (louée).
+    let border = |materials: &mut Assets<StandardMaterial>, c: Color| {
+        materials.add(scenery::border_material(c))
+    };
+    let free = border(&mut materials, Color::srgb(0.55, 0.95, 0.45));
+    let mine = border(&mut materials, Color::srgb(1.0, 0.80, 0.30));
+    let taken = border(&mut materials, Color::srgb(0.75, 0.55, 0.95));
     let mut mat = |c: Color| {
         materials.add(StandardMaterial {
             base_color: c,
@@ -244,9 +252,9 @@ fn setup(
         })
     };
     let assets = Assets3d {
-        free: mat(Color::srgb(0.38, 0.62, 0.30)),
-        mine: mat(Color::srgb(0.85, 0.72, 0.35)),
-        taken: mat(Color::srgb(0.62, 0.50, 0.70)),
+        free,
+        mine,
+        taken,
         wall_mat: mat(Color::srgb(0.93, 0.89, 0.80)),
         roof_mat: mat(Color::srgb(0.65, 0.25, 0.20)),
         counter_mat: mat(Color::srgb(0.55, 0.38, 0.22)),
@@ -259,101 +267,21 @@ fn setup(
         apple: meshes.add(Sphere::new(0.15)),
     };
 
-    // Sol sous les parcelles : il apparaît comme des allées entre elles.
-    let path = mat(Color::srgb(0.72, 0.66, 0.52));
-    let outside = mat(Color::srgb(0.30, 0.50, 0.26));
-    commands.spawn((
-        Mesh3d(
-            meshes.add(
-                Plane3d::default()
-                    .mesh()
-                    .size(WORLD_SIZE + 8.0, WORLD_SIZE + 8.0),
-            ),
-        ),
-        MeshMaterial3d(path),
-        Transform::from_xyz(WORLD_SIZE / 2.0, -0.02, WORLD_SIZE / 2.0),
-    ));
-    commands.spawn((
-        Mesh3d(
-            meshes.add(
-                Plane3d::default()
-                    .mesh()
-                    .size(WORLD_SIZE * 4.0, WORLD_SIZE * 4.0),
-            ),
-        ),
-        MeshMaterial3d(outside),
-        Transform::from_xyz(WORLD_SIZE / 2.0, -0.05, WORLD_SIZE / 2.0),
-    ));
-
-    // Une tuile par parcelle, colorée selon son locataire.
+    // Le sol, l'eau, le ciel, le soleil et la végétation sont dans
+    // scenery.rs. Ici : le contour de chaque parcelle, posé sur le relief
+    // et coloré selon son locataire (touche P pour le masquer).
     let mut world3d = World3d::default();
-    let tile = meshes.add(
-        Plane3d::default()
-            .mesh()
-            .size(PARCEL_SIZE - 3.0, PARCEL_SIZE - 3.0),
-    );
     for id in 1..=GRID * GRID {
-        let (cx, cy) = cadastre::parcel_center(id);
         let e = commands
             .spawn((
-                Mesh3d(tile.clone()),
+                Mesh3d(meshes.add(scenery::parcel_border_mesh(&terrain.0, id))),
                 MeshMaterial3d(assets.free.clone()),
-                Transform::from_translation(world_pos(cx, cy)),
+                ParcelBorder,
+                bevy::light::NotShadowCaster,
             ))
             .id();
         world3d.tiles.insert(id, e);
     }
-
-    // Une rangée d'arbres autour de la région, pour l'horizon.
-    let trunk = meshes.add(Cylinder::new(0.3, 2.0));
-    let leaves = meshes.add(Cone::new(2.0, 5.0));
-    let trunk_mat = mat(Color::srgb(0.40, 0.28, 0.18));
-    let leaves_mat = mat(Color::srgb(0.18, 0.40, 0.20));
-    let mut seed: u32 = 12345;
-    let mut rand = move || {
-        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
-        (seed >> 8) as f32 / (1u32 << 24) as f32
-    };
-    for i in 0..160 {
-        let t = i as f32 / 160.0 * 4.0;
-        let side = t.floor() as i32;
-        let f = t.fract() * (WORLD_SIZE + 40.0) - 20.0;
-        let off = -12.0 - rand() * 25.0;
-        let (x, y) = match side {
-            0 => (f, off),
-            1 => (WORLD_SIZE - off, f),
-            2 => (WORLD_SIZE - f, WORLD_SIZE - off),
-            _ => (off, WORLD_SIZE - f),
-        };
-        let s = 0.8 + rand() * 0.8;
-        commands
-            .spawn((
-                Transform::from_translation(world_pos(x, y)).with_scale(Vec3::splat(s)),
-                Visibility::default(),
-            ))
-            .with_children(|p| {
-                p.spawn((
-                    Mesh3d(trunk.clone()),
-                    MeshMaterial3d(trunk_mat.clone()),
-                    Transform::from_xyz(0.0, 1.0, 0.0),
-                ));
-                p.spawn((
-                    Mesh3d(leaves.clone()),
-                    MeshMaterial3d(leaves_mat.clone()),
-                    Transform::from_xyz(0.0, 4.0, 0.0),
-                ));
-            });
-    }
-
-    // Soleil.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 9000.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_xyz(100.0, 200.0, 60.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
 
     commands.spawn((
         Camera3d::default(),
@@ -418,7 +346,9 @@ fn setup(
              Entrée : parler\n\
              C : louer la parcelle (100 pièces)\n\
              M : aller à ma parcelle\n\
-             B / T / V : construire, terrain, avatar",
+             B / T / V : construire, terrain, avatar\n\
+             F1 : avancer l'heure (F2 maintenu : défilement)\n\
+             P : afficher/masquer les limites de parcelle",
         ),
         font(15.0),
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
@@ -542,8 +472,8 @@ fn receive_net(
     }
 }
 
-/// Crée un avatar sans corps : `editor::dress_avatars` l'habille selon son
-/// apparence.
+/// Crée un avatar. Son corps est construit par humanoid.rs d'après son
+/// `AvatarLook`, que `editor` tient à jour avec l'apparence choisie.
 fn spawn_avatar(
     commands: &mut Commands,
     name: &str,
@@ -558,10 +488,13 @@ fn spawn_avatar(
                 is_me,
                 server: pos,
                 received_at: now,
-                look,
+                look: look.clone(),
             },
             Transform::from_translation(world_pos(pos.x, pos.y)),
             Visibility::default(),
+            // Corps humanoïde construit par humanoid.rs (regard vers -Z).
+            editor::avatar_look(&look),
+            Grounded,
         ))
         .id();
     let label = commands
@@ -611,8 +544,18 @@ fn refresh_parcels(commands: &mut Commands, game: &Game, w: &mut World3d, assets
             let (cx, cy) = cadastre::parcel_center(*id);
             let pos = world_pos(cx - 14.0, cy - 14.0);
             let house = commands
-                .spawn((Transform::from_translation(pos), Visibility::default()))
+                .spawn((
+                    Transform::from_translation(pos),
+                    Visibility::default(),
+                    Grounded,
+                ))
                 .with_children(|c| {
+                    // Soubassement, pour ne pas flotter sur une pente.
+                    c.spawn((
+                        Mesh3d(assets.wall.clone()),
+                        MeshMaterial3d(assets.counter_mat.clone()),
+                        Transform::from_xyz(0.0, -1.0, 0.0).with_scale(Vec3::new(1.04, 0.5, 1.04)),
+                    ));
                     c.spawn((
                         Mesh3d(assets.wall.clone()),
                         MeshMaterial3d(assets.wall_mat.clone()),
@@ -668,6 +611,7 @@ fn show_view(
                 .spawn((
                     Transform::from_translation(world_pos(cx + 6.0, cy - 4.0)),
                     Visibility::default(),
+                    Grounded,
                 ))
                 .with_children(|c| {
                     c.spawn((
@@ -880,7 +824,9 @@ fn move_avatars(time: Res<Time>, game: Res<Game>, mut q: Query<(&Avatar, &mut Tr
             let target = Quat::from_rotation_y(angle);
             t.rotation = t.rotation.slerp(target, 1.0 - (-10.0 * dt).exp());
         }
-        t.translation = world_pos(next.x, next.y);
+        // La hauteur est donnée par le relief (scenery::Grounded).
+        t.translation.x = next.x;
+        t.translation.z = next.y;
     }
 }
 
@@ -888,6 +834,7 @@ fn camera_follow(
     game: Res<Game>,
     w: Res<World3d>,
     rig: Res<CameraRig>,
+    terrain: Res<TerrainMap>,
     targets: Query<&Transform, (With<Avatar>, Without<MainCamera>)>,
     mut camera: Query<&mut Transform, With<MainCamera>>,
 ) {
@@ -904,7 +851,10 @@ fn camera_follow(
         pitch.sin(),
         rig.yaw.cos() * pitch.cos(),
     ) * rig.distance;
-    *cam = Transform::from_translation(focus + offset).looking_at(focus, Vec3::Y);
+    let mut eye = focus + offset;
+    // La caméra ne passe pas sous le sol.
+    eye.y = eye.y.max(terrain.height_at(eye.x, eye.z) + 0.6);
+    *cam = Transform::from_translation(eye).looking_at(focus, Vec3::Y);
 }
 
 fn place_labels(

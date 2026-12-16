@@ -178,7 +178,7 @@ pub struct Appearance {
     pub height: f32,
     /// Corpulence relative.
     pub build: f32,
-    /// 0 : chauve, 1 : cheveux courts, 2 : cheveux longs, 3 : chapeau.
+    /// 0 : chauve, 1 : cheveux courts, 2 : cheveux longs, 3 : chignon.
     pub hair_style: u8,
 }
 
