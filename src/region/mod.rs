@@ -21,9 +21,9 @@ use tokio::sync::mpsc;
 
 use crate::{
     AppState, cadastre, net,
-    protocol::{AvatarState, ClientMsg, ServerMsg},
+    protocol::{AvatarState, ClientMsg, Prim, ServerMsg},
 };
-use ecs::{Avatar, CurrentParcel, MAX_SPEED, ParcelChanges, Position, Velocity};
+use ecs::{Avatar, CurrentParcel, Look, MAX_SPEED, ParcelChanges, Position, Velocity};
 
 const TICK: Duration = Duration::from_millis(50);
 const SNAPSHOT_EVERY: u64 = 4; // 5 instantanés par seconde
@@ -120,6 +120,7 @@ async fn handle_connection(
 
 struct Client {
     entity: Entity,
+    account_id: i64,
     name: String,
     tx: mpsc::UnboundedSender<ServerMsg>,
 }
@@ -132,7 +133,7 @@ async fn simulation_loop(state: AppState, mut cmds: mpsc::UnboundedReceiver<Regi
 
     loop {
         tokio::select! {
-            Some(cmd) = cmds.recv() => handle_cmd(&mut world, &mut clients, cmd),
+            Some(cmd) = cmds.recv() => handle_cmd(&state, &mut world, &mut clients, cmd),
             _ = interval.tick() => {
                 tick += 1;
                 schedule.run(&mut world);
@@ -153,7 +154,12 @@ async fn simulation_loop(state: AppState, mut cmds: mpsc::UnboundedReceiver<Regi
     }
 }
 
-fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: RegionCmd) {
+fn handle_cmd(
+    state: &AppState,
+    world: &mut World,
+    clients: &mut HashMap<u64, Client>,
+    cmd: RegionCmd,
+) {
     match cmd {
         RegionCmd::Join {
             conn_id,
@@ -162,6 +168,7 @@ fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: Region
             tx,
         } => {
             let (x, y) = (cadastre::WORLD_SIZE / 2.0, cadastre::WORLD_SIZE / 2.0);
+            let appearance = state.db.appearance(account_id).unwrap_or_default();
             let entity = world
                 .spawn((
                     Avatar {
@@ -172,6 +179,7 @@ fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: Region
                     Position { x, y },
                     Velocity::default(),
                     CurrentParcel::default(),
+                    Look(appearance.clone()),
                 ))
                 .id();
             let _ = tx.send(ServerMsg::Welcome {
@@ -180,8 +188,27 @@ fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: Region
                 x,
                 y,
             });
+            // Tout ce qui a été construit et modelé dans la région.
+            match (state.db.prims(), state.db.terrain_patches()) {
+                (Ok(prims), Ok(terrain)) => {
+                    let _ = tx.send(ServerMsg::WorldState {
+                        prims,
+                        terrain,
+                        appearance,
+                    });
+                }
+                (Err(e), _) | (_, Err(e)) => tracing::error!("état de la région : {e:#}"),
+            }
             tracing::info!(conn_id, %name, "avatar entré dans la région");
-            clients.insert(conn_id, Client { entity, name, tx });
+            clients.insert(
+                conn_id,
+                Client {
+                    entity,
+                    account_id,
+                    name,
+                    tx,
+                },
+            );
         }
         RegionCmd::Leave { conn_id } => {
             if let Some(c) = clients.remove(&conn_id) {
@@ -225,7 +252,65 @@ fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: Region
                         });
                     }
                 }
-                _ => {
+                ClientMsg::CreatePrim {
+                    shape,
+                    pos,
+                    rot,
+                    scale,
+                    color,
+                } => {
+                    let prim = Prim {
+                        id: 0,
+                        parcel_id: 0,
+                        owner_id: client.account_id,
+                        shape,
+                        pos,
+                        rot,
+                        scale,
+                        color,
+                    };
+                    match state.db.create_prim(client.account_id, prim) {
+                        Ok(prim) => broadcast(clients, ServerMsg::PrimUpdated { prim }),
+                        Err(e) => refuse(client, e),
+                    }
+                }
+                ClientMsg::UpdatePrim { prim } => {
+                    let id = prim.id;
+                    match state.db.update_prim(client.account_id, prim) {
+                        Ok(prim) => broadcast(clients, ServerMsg::PrimUpdated { prim }),
+                        Err(e) => {
+                            refuse(client, e);
+                            // Le client avait déjà bougé l'objet chez lui : on
+                            // lui renvoie la version qui fait foi.
+                            if let Ok(Some(prim)) = state.db.prim_by_id(id) {
+                                let _ = client.tx.send(ServerMsg::PrimUpdated { prim });
+                            }
+                        }
+                    }
+                }
+                ClientMsg::DeletePrim { id } => match state.db.delete_prim(client.account_id, id) {
+                    Ok(()) => broadcast(clients, ServerMsg::PrimDeleted { id }),
+                    Err(e) => refuse(client, e),
+                },
+                ClientMsg::Terraform { tool, x, y, radius } => {
+                    match state.db.terraform(client.account_id, tool, x, y, radius) {
+                        Ok(Some(patch)) => broadcast(clients, ServerMsg::Terrain { patch }),
+                        Ok(None) => {}
+                        Err(e) => refuse(client, e),
+                    }
+                }
+                ClientMsg::SetAppearance { appearance } => {
+                    match state.db.set_appearance(client.account_id, appearance) {
+                        // Les autres la verront dans le prochain instantané.
+                        Ok(a) => {
+                            if let Some(mut look) = world.get_mut::<Look>(client.entity) {
+                                look.0 = a;
+                            }
+                        }
+                        Err(e) => refuse(client, e),
+                    }
+                }
+                ClientMsg::Hello { .. } | ClientMsg::Teleport { .. } => {
                     let _ = client.tx.send(ServerMsg::Error {
                         message: "commande invalide".into(),
                     });
@@ -233,6 +318,18 @@ fn handle_cmd(world: &mut World, clients: &mut HashMap<u64, Client>, cmd: Region
             }
         }
     }
+}
+
+fn broadcast(clients: &HashMap<u64, Client>, msg: ServerMsg) {
+    for c in clients.values() {
+        let _ = c.tx.send(msg.clone());
+    }
+}
+
+fn refuse(client: &Client, e: anyhow::Error) {
+    let _ = client.tx.send(ServerMsg::Error {
+        message: e.to_string(),
+    });
 }
 
 /// Charge à la demande les parcelles dans lesquelles des avatars viennent
@@ -277,14 +374,15 @@ fn unload_empty_parcels(state: &AppState, world: &mut World) -> HashSet<i64> {
 
 fn send_snapshot(state: &AppState, world: &mut World, clients: &HashMap<u64, Client>) {
     let avatars: Vec<AvatarState> = world
-        .query::<(&Avatar, &Position, &CurrentParcel)>()
+        .query::<(&Avatar, &Position, &CurrentParcel, &Look)>()
         .iter(world)
-        .map(|(a, p, c)| AvatarState {
+        .map(|(a, p, c, look)| AvatarState {
             account_id: a.account_id,
             name: a.name.clone(),
             x: p.x,
             y: p.y,
             parcel_id: c.0,
+            appearance: look.0.clone(),
         })
         .collect();
     let msg = ServerMsg::Snapshot {

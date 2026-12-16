@@ -202,6 +202,8 @@ async fn main() -> Result<()> {
             }
             Some(ServerMsg::Chat { from, text }) => println!("   [chat] {from} : {text}"),
             Some(ServerMsg::Error { message }) => bail!("erreur serveur : {message}"),
+            // Constructions, relief : sans intérêt pour ce scénario.
+            Some(_) => {}
             None => bail!("le serveur a fermé le flux"),
         }
     }

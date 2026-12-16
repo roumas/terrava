@@ -10,6 +10,7 @@
 //! et corrige en douceur sa position avec les instantanés reçus (5 par
 //! seconde).
 
+mod editor;
 mod net;
 
 use std::{
@@ -28,7 +29,7 @@ use bevy::{
 };
 use terrava::{
     cadastre::{self, GRID, PARCEL_SIZE, WORLD_SIZE},
-    protocol::{Account, ClientMsg, Parcel, ParcelView, ServerMsg},
+    protocol::{Account, Appearance, ClientMsg, Parcel, ParcelView, ServerMsg},
 };
 use tokio::sync::mpsc;
 
@@ -38,6 +39,8 @@ const WALK_SPEED: f32 = 5.0;
 const RUN_SPEED: f32 = 10.0;
 const AVATAR_HEIGHT: f32 = 1.8;
 const LABEL_MAX_DIST: f32 = 150.0;
+const MIN_ZOOM: f32 = 2.0;
+const MAX_ZOOM: f32 = 120.0;
 
 fn main() {
     let name = std::env::args()
@@ -68,7 +71,9 @@ fn main() {
             yaw: 0.0,
             pitch: 0.45,
             distance: 14.0,
+            focus: None,
         })
+        .add_plugins(editor::EditorPlugin)
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -136,6 +141,8 @@ struct CameraRig {
     yaw: f32,
     pitch: f32,
     distance: f32,
+    /// Point visé par la caméra à la place de l'avatar (touche F).
+    focus: Option<Vec3>,
 }
 
 #[derive(Resource)]
@@ -143,10 +150,6 @@ struct Assets3d {
     free: Handle<StandardMaterial>,
     mine: Handle<StandardMaterial>,
     taken: Handle<StandardMaterial>,
-    me: Handle<StandardMaterial>,
-    other: Handle<StandardMaterial>,
-    avatar: Handle<Mesh>,
-    head: Handle<Mesh>,
     wall: Handle<Mesh>,
     roof: Handle<Mesh>,
     wall_mat: Handle<StandardMaterial>,
@@ -177,6 +180,8 @@ struct Avatar {
     server: Vec2,
     /// Moment de réception de cette position.
     received_at: f32,
+    /// Apparence choisie par le joueur (le corps est dessiné par `editor`).
+    look: Appearance,
 }
 
 /// Étiquette d'interface qui suit un point de la scène.
@@ -197,6 +202,10 @@ struct ChatText;
 
 #[derive(Component)]
 struct MainCamera;
+
+/// Aide des touches (masquée quand un panneau d'édition est ouvert).
+#[derive(Component)]
+struct HelpText;
 
 /// Ombre légère sous les textes, pour les lire sur l'herbe comme sur le ciel.
 fn shadow() -> TextShadow {
@@ -238,15 +247,11 @@ fn setup(
         free: mat(Color::srgb(0.38, 0.62, 0.30)),
         mine: mat(Color::srgb(0.85, 0.72, 0.35)),
         taken: mat(Color::srgb(0.62, 0.50, 0.70)),
-        me: mat(Color::srgb(0.95, 0.45, 0.20)),
-        other: mat(Color::srgb(0.30, 0.45, 0.90)),
         wall_mat: mat(Color::srgb(0.93, 0.89, 0.80)),
         roof_mat: mat(Color::srgb(0.65, 0.25, 0.20)),
         counter_mat: mat(Color::srgb(0.55, 0.38, 0.22)),
         awning_mat: mat(Color::srgb(0.90, 0.30, 0.35)),
         apple_mat: mat(Color::srgb(0.85, 0.10, 0.10)),
-        avatar: meshes.add(Capsule3d::new(0.35, AVATAR_HEIGHT - 0.7)),
-        head: meshes.add(Sphere::new(0.28)),
         wall: meshes.add(Cuboid::new(8.0, 4.0, 8.0)),
         roof: meshes.add(Cone::new(6.5, 3.0).mesh().resolution(4)),
         counter: meshes.add(Cuboid::new(3.0, 1.0, 1.2)),
@@ -258,19 +263,35 @@ fn setup(
     let path = mat(Color::srgb(0.72, 0.66, 0.52));
     let outside = mat(Color::srgb(0.30, 0.50, 0.26));
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(WORLD_SIZE + 8.0, WORLD_SIZE + 8.0))),
+        Mesh3d(
+            meshes.add(
+                Plane3d::default()
+                    .mesh()
+                    .size(WORLD_SIZE + 8.0, WORLD_SIZE + 8.0),
+            ),
+        ),
         MeshMaterial3d(path),
         Transform::from_xyz(WORLD_SIZE / 2.0, -0.02, WORLD_SIZE / 2.0),
     ));
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(WORLD_SIZE * 4.0, WORLD_SIZE * 4.0))),
+        Mesh3d(
+            meshes.add(
+                Plane3d::default()
+                    .mesh()
+                    .size(WORLD_SIZE * 4.0, WORLD_SIZE * 4.0),
+            ),
+        ),
         MeshMaterial3d(outside),
         Transform::from_xyz(WORLD_SIZE / 2.0, -0.05, WORLD_SIZE / 2.0),
     ));
 
     // Une tuile par parcelle, colorée selon son locataire.
     let mut world3d = World3d::default();
-    let tile = meshes.add(Plane3d::default().mesh().size(PARCEL_SIZE - 3.0, PARCEL_SIZE - 3.0));
+    let tile = meshes.add(
+        Plane3d::default()
+            .mesh()
+            .size(PARCEL_SIZE - 3.0, PARCEL_SIZE - 3.0),
+    );
     for id in 1..=GRID * GRID {
         let (cx, cy) = cadastre::parcel_center(id);
         let e = commands
@@ -392,18 +413,20 @@ fn setup(
         Text::new(
             "Z Q S D ou flèches : marcher\n\
              Maj : courir\n\
-             A / E : tourner la caméra\n\
+             A / E ou clic droit glissé : caméra\n\
              Molette : zoom\n\
              Entrée : parler\n\
              C : louer la parcelle (100 pièces)\n\
-             M : aller à ma parcelle",
+             M : aller à ma parcelle\n\
+             B / T / V : construire, terrain, avatar",
         ),
         font(15.0),
         TextColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
         shadow(),
+        HelpText,
         Node {
             position_type: PositionType::Absolute,
-            top: px(12),
+            bottom: px(64),
             right: px(12),
             ..default()
         },
@@ -417,6 +440,7 @@ fn setup(
 // Réseau → scène
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn receive_net(
     mut commands: Commands,
     net: Res<Net>,
@@ -425,6 +449,7 @@ fn receive_net(
     assets: Res<Assets3d>,
     time: Res<Time>,
     mut avatars: Query<&mut Avatar>,
+    mut inbox: ResMut<editor::Inbox>,
 ) {
     let events: Vec<NetEvent> = net.rx.lock().unwrap().try_iter().collect();
     let now = time.elapsed_secs();
@@ -439,7 +464,9 @@ fn receive_net(
                 game.parcels = list.into_iter().map(|p| (p.id, p)).collect();
                 refresh_parcels(&mut commands, &game, &mut w, &assets);
             }
-            NetEvent::ParcelView(view) => show_view(&mut commands, &mut game, &mut w, &assets, view),
+            NetEvent::ParcelView(view) => {
+                show_view(&mut commands, &mut game, &mut w, &assets, view)
+            }
             NetEvent::Info(msg) => game.log(msg),
             NetEvent::Fatal(msg) => {
                 game.log(format!("Erreur : {msg}"));
@@ -451,6 +478,10 @@ fn receive_net(
                 }
                 ServerMsg::Error { message } => game.log(format!("Serveur : {message}")),
                 ServerMsg::Chat { from, text } => game.log(format!("{from} : {text}")),
+                msg @ (ServerMsg::WorldState { .. }
+                | ServerMsg::PrimUpdated { .. }
+                | ServerMsg::PrimDeleted { .. }
+                | ServerMsg::Terrain { .. }) => inbox.0.push(msg),
                 ServerMsg::ParcelEntered { view } => {
                     game.current_parcel = view.parcel.id;
                     let who = view
@@ -476,11 +507,15 @@ fn receive_net(
                             if let Ok(mut a) = avatars.get_mut(e) {
                                 a.server = server;
                                 a.received_at = now;
+                                if a.look != s.appearance {
+                                    a.look = s.appearance;
+                                }
                             }
                             continue;
                         }
                         let is_me = Some(s.account_id) == my_id;
-                        let (e, label) = spawn_avatar(&mut commands, &assets, &s.name, is_me, server, now);
+                        let (e, label) =
+                            spawn_avatar(&mut commands, &s.name, is_me, server, now, s.appearance);
                         w.avatars.insert(s.account_id, e);
                         w.avatar_labels.insert(s.account_id, label);
                         if !is_me {
@@ -494,7 +529,10 @@ fn receive_net(
                         .copied()
                         .collect();
                     for id in gone {
-                        for e in [w.avatars.remove(&id), w.avatar_labels.remove(&id)].into_iter().flatten() {
+                        for e in [w.avatars.remove(&id), w.avatar_labels.remove(&id)]
+                            .into_iter()
+                            .flatten()
+                        {
                             commands.entity(e).despawn();
                         }
                     }
@@ -504,38 +542,27 @@ fn receive_net(
     }
 }
 
+/// Crée un avatar sans corps : `editor::dress_avatars` l'habille selon son
+/// apparence.
 fn spawn_avatar(
     commands: &mut Commands,
-    assets: &Assets3d,
     name: &str,
     is_me: bool,
     pos: Vec2,
     now: f32,
+    look: Appearance,
 ) -> (Entity, Entity) {
-    let material = if is_me { &assets.me } else { &assets.other };
     let avatar = commands
         .spawn((
             Avatar {
                 is_me,
                 server: pos,
                 received_at: now,
+                look,
             },
             Transform::from_translation(world_pos(pos.x, pos.y)),
             Visibility::default(),
         ))
-        .with_children(|p| {
-            p.spawn((
-                Mesh3d(assets.avatar.clone()),
-                MeshMaterial3d(material.clone()),
-                Transform::from_xyz(0.0, AVATAR_HEIGHT / 2.0, 0.0),
-            ));
-            // Une tête un peu en avant, pour voir dans quel sens on marche.
-            p.spawn((
-                Mesh3d(assets.head.clone()),
-                MeshMaterial3d(assets.wall_mat.clone()),
-                Transform::from_xyz(0.0, AVATAR_HEIGHT + 0.1, -0.12),
-            ));
-        })
         .id();
     let label = commands
         .spawn((
@@ -576,7 +603,9 @@ fn refresh_parcels(commands: &mut Commands, game: &Game, w: &mut World3d, assets
             Some(o) if Some(o) == my_id => &assets.mine,
             Some(_) => &assets.taken,
         };
-        commands.entity(tile).insert(MeshMaterial3d(material.clone()));
+        commands
+            .entity(tile)
+            .insert(MeshMaterial3d(material.clone()));
 
         if p.owner_id.is_some() && !w.houses.contains_key(id) {
             let (cx, cy) = cadastre::parcel_center(*id);
@@ -598,25 +627,24 @@ fn refresh_parcels(commands: &mut Commands, game: &Game, w: &mut World3d, assets
                 })
                 .id();
             let owner = p.owner_name.clone().unwrap_or_default();
-            commands
-                .spawn((
-                    Text::new(format!("Maison de {owner}")),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(1.0, 1.0, 0.85)),
-                    shadow(),
-                    TextLayout::default().with_no_wrap(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        ..default()
-                    },
-                    Label {
-                        target: house,
-                        height: 8.0,
-                    },
-                ));
+            commands.spawn((
+                Text::new(format!("Maison de {owner}")),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 1.0, 0.85)),
+                shadow(),
+                TextLayout::default().with_no_wrap(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+                Label {
+                    target: house,
+                    height: 8.0,
+                },
+            ));
             w.houses.insert(*id, house);
         }
     }
@@ -661,25 +689,24 @@ fn show_view(
                     }
                 })
                 .id();
-            commands
-                .spawn((
-                    Text::new(format!("Boutique : {}", shop.item)),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(1.0, 0.8, 0.8)),
-                    shadow(),
-                    TextLayout::default().with_no_wrap(),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        ..default()
-                    },
-                    Label {
-                        target: stall,
-                        height: 3.2,
-                    },
-                ));
+            commands.spawn((
+                Text::new(format!("Boutique : {}", shop.item)),
+                TextFont {
+                    font_size: FontSize::Px(14.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.8, 0.8)),
+                shadow(),
+                TextLayout::default().with_no_wrap(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    ..default()
+                },
+                Label {
+                    target: stall,
+                    height: 3.2,
+                },
+            ));
             w.shops.insert(id, stall);
         }
     }
@@ -813,14 +840,16 @@ fn keyboard(
         mine.sort();
         match mine.first() {
             Some(&parcel_id) => net.send(NetCmd::Region(ClientMsg::Teleport { parcel_id })),
-            None => game.log("Vous n'avez pas encore de parcelle : appuyez sur C pour louer celle où vous êtes"),
+            None => game.log(
+                "Vous n'avez pas encore de parcelle : appuyez sur C pour louer celle où vous êtes",
+            ),
         }
     }
 }
 
 fn zoom(mut wheel: MessageReader<MouseWheel>, mut rig: ResMut<CameraRig>) {
     for ev in wheel.read() {
-        rig.distance = (rig.distance - ev.y * 1.5).clamp(4.0, 80.0);
+        rig.distance = (rig.distance * (1.0 - ev.y * 0.12)).clamp(MIN_ZOOM, MAX_ZOOM);
     }
 }
 
@@ -868,7 +897,7 @@ fn camera_follow(
     let (Ok(target), Ok(mut cam)) = (targets.get(*me), camera.single_mut()) else {
         return;
     };
-    let focus = target.translation + Vec3::Y * 1.5;
+    let focus = rig.focus.unwrap_or(target.translation + Vec3::Y * 1.5);
     let pitch = rig.pitch.clamp(0.05, FRAC_PI_2 - 0.05);
     let offset = Vec3::new(
         rig.yaw.sin() * pitch.cos(),
@@ -924,7 +953,11 @@ fn update_hud(
                 "{}   {} pièces   Heure de jeu : {h:02}h{m:02}\n",
                 me.name, me.coins
             ));
-            if let Some(v) = game.view.as_ref().filter(|v| v.parcel.id == game.current_parcel) {
+            if let Some(v) = game
+                .view
+                .as_ref()
+                .filter(|v| v.parcel.id == game.current_parcel)
+            {
                 let p = game.parcels.get(&v.parcel.id).unwrap_or(&v.parcel);
                 s.push_str(&format!(
                     "Parcelle {} ({}, {}) : {}\n",
