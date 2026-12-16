@@ -69,6 +69,11 @@ autre nom pour voir deux avatars se croiser.
 | Entrée | Parler (chat de région) |
 | C | Louer la parcelle où l'on se trouve (100 pièces) |
 | M | Se téléporter sur sa parcelle |
+| Clic droit glissé | Tourner la caméra |
+| B / T / V | Menus Construire, Terrain, Avatar |
+| F | Centrer la caméra sur l'objet choisi (F à nouveau : revenir à l'avatar) |
+| Suppr | Supprimer l'objet choisi |
+| Échap | Désélectionner, puis fermer le menu |
 | F1 / F2 maintenu | Avancer l'heure du jour / faire défiler les heures |
 | P | Afficher ou masquer les limites de parcelle |
 
@@ -94,6 +99,27 @@ instantanés reçus.
 La première compilation de Bevy prend de 10 à 20 minutes ; les suivantes
 quelques secondes. La police Inter (licence OFL, `client3d/assets/OFL.txt`)
 est intégrée au binaire pour afficher les accents.
+
+#### Menu d'édition (façon Second Life)
+
+Une barre d'outils en bas de l'écran ouvre trois menus, et donne le zoom et le
+centrage de la caméra.
+
+- **Construire** : créer des objets (cube, sphère, cylindre, cône, tore)
+  devant soi, les choisir d'un clic, les glisser à la souris (Maj : en
+  hauteur), et les régler au pas près avec les boutons − / + : déplacer,
+  pivoter (5°, 15°, 45° ou 90° selon le pas) ou étirer sur chaque axe.
+  Couleur, duplication, suppression.
+- **Terrain** : maintenir le clic gauche sur le sol pour élever, abaisser,
+  lisser ou aplanir, avec quatre tailles de pinceau.
+- **Avatar** : couleur de peau, de cheveux, du haut et du bas, coiffure ou
+  chapeau, taille et carrure.
+
+Tout passe par le serveur, qui enregistre en base (tables `prims`, `terrain`,
+`appearances`) et renvoie les changements à tous les joueurs connectés. Le
+serveur refuse de construire, modifier un objet ou modeler le terrain hors des
+parcelles louées par le joueur. Le terraformage ne touche jamais les bords
+d'une parcelle, partagés avec les voisins.
 
 ### Configuration (variables d'environnement)
 

@@ -2,7 +2,7 @@
 
 use bevy_ecs::prelude::*;
 
-use crate::cadastre;
+use crate::{cadastre, protocol::Appearance};
 
 #[derive(Component, Debug)]
 pub struct Avatar {
@@ -26,6 +26,10 @@ pub struct Velocity {
 /// Parcelle sur laquelle se trouve l'avatar (0 = pas encore calculée).
 #[derive(Component, Debug, Default)]
 pub struct CurrentParcel(pub i64);
+
+/// Apparence choisie par le joueur.
+#[derive(Component, Debug, Clone, Default)]
+pub struct Look(pub Appearance);
 
 #[derive(Resource)]
 pub struct TickDt(pub f32);

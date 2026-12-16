@@ -113,7 +113,11 @@ pub fn base_height(x: f32, y: f32) -> f32 {
     let (dx, dy) = (x - c, y - c);
     let len = (dx * dx + dy * dy).sqrt().max(1.0);
     let toward_sea = ((dx + dy) / (len * std::f32::consts::SQRT_2)).clamp(-1.0, 1.0);
-    let coast = smoothstep(-0.1, 0.6, toward_sea + fbm(x / 300.0, y / 300.0, 2, 5) * 0.4);
+    let coast = smoothstep(
+        -0.1,
+        0.6,
+        toward_sea + fbm(x / 300.0, y / 300.0, 2, 5) * 0.4,
+    );
 
     let hills = (fbm(x / 260.0, y / 260.0, 5, 23) * 0.5 + 0.5).powf(1.6) * 70.0;
     let ridges = ridged(x / 600.0, y / 600.0, 4, 37) * 160.0;
@@ -196,7 +200,10 @@ mod tests {
     fn interpolation_aux_points_de_grille() {
         let mut map = Heightmap::generate();
         map.set(10, 20, 42.0);
-        assert_eq!(map.height_at(10.0 * TERRAIN_STEP, 20.0 * TERRAIN_STEP), 42.0);
+        assert_eq!(
+            map.height_at(10.0 * TERRAIN_STEP, 20.0 * TERRAIN_STEP),
+            42.0
+        );
         assert_eq!(map.get(10, 20), 42.0);
     }
 

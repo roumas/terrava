@@ -11,6 +11,7 @@ pub mod net;
 pub mod offline;
 pub mod protocol;
 pub mod region;
+pub mod terraform;
 pub mod terrain;
 pub mod worker;
 

@@ -137,7 +137,13 @@ impl Plugin for HumanoidPlugin {
 fn init_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     commands.insert_resource(BodyMeshes {
         // Capsule de rayon 0.5 et de hauteur totale 2 : on l'étire ensuite.
-        capsule: meshes.add(Capsule3d::new(0.5, 1.0).mesh().rings(4).latitudes(12).longitudes(16)),
+        capsule: meshes.add(
+            Capsule3d::new(0.5, 1.0)
+                .mesh()
+                .rings(4)
+                .latitudes(12)
+                .longitudes(16),
+        ),
         sphere: meshes.add(Sphere::new(0.5).mesh().uv(20, 14)),
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
     });
@@ -223,7 +229,11 @@ fn build_bodies(
                     p.spawn(part(
                         &meshes.capsule,
                         &shirt,
-                        Transform::from_xyz(0.0, 0.30, 0.0).with_scale(Vec3::new(0.36 * b, 0.30, 0.24 * b)),
+                        Transform::from_xyz(0.0, 0.30, 0.0).with_scale(Vec3::new(
+                            0.36 * b,
+                            0.30,
+                            0.24 * b,
+                        )),
                     ));
                     // Épaules.
                     p.spawn(part(
@@ -234,7 +244,11 @@ fn build_bodies(
                             .with_scale(Vec3::new(0.15, 0.25 * b, 0.15)),
                     ));
                     // Cou et tête.
-                    p.spawn(part(&meshes.capsule, &skin, limb(0.05, 0.16, Vec3::new(0.0, 0.58, 0.0))));
+                    p.spawn(part(
+                        &meshes.capsule,
+                        &skin,
+                        limb(0.05, 0.16, Vec3::new(0.0, 0.58, 0.0)),
+                    ));
                     p.spawn(part(
                         &meshes.sphere,
                         &skin,
@@ -243,19 +257,22 @@ fn build_bodies(
                     p.spawn(part(
                         &meshes.sphere,
                         &skin,
-                        Transform::from_xyz(0.0, 0.72, -0.115).with_scale(Vec3::new(0.035, 0.05, 0.05)),
+                        Transform::from_xyz(0.0, 0.72, -0.115)
+                            .with_scale(Vec3::new(0.035, 0.05, 0.05)),
                     ));
                     for side in [-1.0, 1.0] {
                         p.spawn(part(
                             &meshes.sphere,
                             &eyes,
-                            Transform::from_xyz(0.042 * side, 0.75, -0.098).with_scale(Vec3::splat(0.028)),
+                            Transform::from_xyz(0.042 * side, 0.75, -0.098)
+                                .with_scale(Vec3::splat(0.028)),
                         ));
                         // Oreilles.
                         p.spawn(part(
                             &meshes.sphere,
                             &skin,
-                            Transform::from_xyz(0.105 * side, 0.73, 0.0).with_scale(Vec3::new(0.03, 0.06, 0.045)),
+                            Transform::from_xyz(0.105 * side, 0.73, 0.0)
+                                .with_scale(Vec3::new(0.03, 0.06, 0.045)),
                         ));
                     }
                     // Cheveux.
@@ -263,7 +280,8 @@ fn build_bodies(
                         p.spawn(part(
                             &meshes.sphere,
                             &hair,
-                            Transform::from_xyz(0.0, 0.77, 0.018).with_scale(Vec3::new(0.225, 0.22, 0.235)),
+                            Transform::from_xyz(0.0, 0.77, 0.018)
+                                .with_scale(Vec3::new(0.225, 0.22, 0.235)),
                         ));
                     }
                     match look.hair_style {
@@ -271,7 +289,8 @@ fn build_bodies(
                             p.spawn(part(
                                 &meshes.capsule,
                                 &hair,
-                                Transform::from_xyz(0.0, 0.62, 0.07).with_scale(Vec3::new(0.21, 0.13, 0.10)),
+                                Transform::from_xyz(0.0, 0.62, 0.07)
+                                    .with_scale(Vec3::new(0.21, 0.13, 0.10)),
                             ));
                         }
                         3 => {
@@ -286,38 +305,64 @@ fn build_bodies(
 
                     // Bras.
                     for side in [-1.0, 1.0] {
-                        p.spawn(joint(Joint::Shoulder, side, Vec3::new(0.205 * b * side, 0.47, 0.0)))
-                            .with_children(|s| {
-                                s.spawn(part(&meshes.capsule, &shirt, limb(0.055, 0.32, Vec3::new(0.0, -0.13, 0.0))));
-                                s.spawn(joint(Joint::Elbow, side, Vec3::new(0.0, -0.28, 0.0)))
-                                    .with_children(|e| {
-                                        e.spawn(part(&meshes.capsule, &skin, limb(0.045, 0.28, Vec3::new(0.0, -0.12, 0.0))));
-                                        e.spawn(part(
-                                            &meshes.sphere,
-                                            &skin,
-                                            Transform::from_xyz(0.0, -0.28, -0.005).with_scale(Vec3::new(0.07, 0.10, 0.05)),
-                                        ));
-                                    });
-                            });
+                        p.spawn(joint(
+                            Joint::Shoulder,
+                            side,
+                            Vec3::new(0.205 * b * side, 0.47, 0.0),
+                        ))
+                        .with_children(|s| {
+                            s.spawn(part(
+                                &meshes.capsule,
+                                &shirt,
+                                limb(0.055, 0.32, Vec3::new(0.0, -0.13, 0.0)),
+                            ));
+                            s.spawn(joint(Joint::Elbow, side, Vec3::new(0.0, -0.28, 0.0)))
+                                .with_children(|e| {
+                                    e.spawn(part(
+                                        &meshes.capsule,
+                                        &skin,
+                                        limb(0.045, 0.28, Vec3::new(0.0, -0.12, 0.0)),
+                                    ));
+                                    e.spawn(part(
+                                        &meshes.sphere,
+                                        &skin,
+                                        Transform::from_xyz(0.0, -0.28, -0.005)
+                                            .with_scale(Vec3::new(0.07, 0.10, 0.05)),
+                                    ));
+                                });
+                        });
                     }
                 });
 
             // Jambes (attachées au bassin par la racine, pour garder les
             // pieds au sol pendant le balancement).
             for side in [-1.0, 1.0] {
-                r.spawn(joint(Joint::Hip, side, Vec3::new(0.095 * b * side, 0.92, 0.0)))
-                    .with_children(|h| {
-                        h.spawn(part(&meshes.capsule, &pants, limb(0.08 * b.sqrt(), 0.46, Vec3::new(0.0, -0.20, 0.0))));
-                        h.spawn(joint(Joint::Knee, side, Vec3::new(0.0, -0.43, 0.0)))
-                            .with_children(|k| {
-                                k.spawn(part(&meshes.capsule, &pants, limb(0.062, 0.44, Vec3::new(0.0, -0.20, 0.0))));
-                                k.spawn(part(
-                                    &meshes.cube,
-                                    &shoes,
-                                    Transform::from_xyz(0.0, -0.44, -0.05).with_scale(Vec3::new(0.11, 0.08, 0.26)),
-                                ));
-                            });
-                    });
+                r.spawn(joint(
+                    Joint::Hip,
+                    side,
+                    Vec3::new(0.095 * b * side, 0.92, 0.0),
+                ))
+                .with_children(|h| {
+                    h.spawn(part(
+                        &meshes.capsule,
+                        &pants,
+                        limb(0.08 * b.sqrt(), 0.46, Vec3::new(0.0, -0.20, 0.0)),
+                    ));
+                    h.spawn(joint(Joint::Knee, side, Vec3::new(0.0, -0.43, 0.0)))
+                        .with_children(|k| {
+                            k.spawn(part(
+                                &meshes.capsule,
+                                &pants,
+                                limb(0.062, 0.44, Vec3::new(0.0, -0.20, 0.0)),
+                            ));
+                            k.spawn(part(
+                                &meshes.cube,
+                                &shoes,
+                                Transform::from_xyz(0.0, -0.44, -0.05)
+                                    .with_scale(Vec3::new(0.11, 0.08, 0.26)),
+                            ));
+                        });
+                });
             }
         });
     }
@@ -332,7 +377,10 @@ fn animate(
     let mut state: HashMap<Entity, (f32, f32)> = HashMap::new();
     for (e, mut h, gt) in &mut bodies {
         let pos = gt.translation();
-        let moved = h.last.map(|l| Vec2::new(pos.x - l.x, pos.z - l.z).length()).unwrap_or(0.0);
+        let moved = h
+            .last
+            .map(|l| Vec2::new(pos.x - l.x, pos.z - l.z).length())
+            .unwrap_or(0.0);
         h.last = Some(pos);
         let speed = (moved / dt).min(15.0);
         h.speed += (speed - h.speed) * (1.0 - (-10.0 * dt).exp());
@@ -350,8 +398,20 @@ fn animate(
         let Some(&(phase, amp)) = state.get(&limb.owner) else {
             continue;
         };
-        let s = (phase + if limb.side > 0.0 { 0.0 } else { std::f32::consts::PI }).sin();
-        let c = (phase + if limb.side > 0.0 { 0.0 } else { std::f32::consts::PI }).cos();
+        let s = (phase
+            + if limb.side > 0.0 {
+                0.0
+            } else {
+                std::f32::consts::PI
+            })
+        .sin();
+        let c = (phase
+            + if limb.side > 0.0 {
+                0.0
+            } else {
+                std::f32::consts::PI
+            })
+        .cos();
         let breath = (t * 1.6).sin() * 0.01 * (1.0 - amp.min(1.0));
         match limb.joint {
             Joint::Pelvis => {
@@ -367,7 +427,10 @@ fn animate(
                 tr.rotation = Quat::from_rotation_x(-s * 0.5 * amp)
                     * Quat::from_rotation_z(limb.side * (0.06 + breath));
             }
-            Joint::Elbow => tr.rotation = Quat::from_rotation_x(0.15 + 0.5 * amp.min(1.2) + (s * 0.2 * amp).max(0.0)),
+            Joint::Elbow => {
+                tr.rotation =
+                    Quat::from_rotation_x(0.15 + 0.5 * amp.min(1.2) + (s * 0.2 * amp).max(0.0))
+            }
         }
     }
 }

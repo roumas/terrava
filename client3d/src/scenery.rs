@@ -18,8 +18,7 @@ use bevy::{
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     light::{
         Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, NotShadowCaster,
-        atmosphere::ScatteringMedium,
-        SunDisk, light_consts::lux,
+        SunDisk, atmosphere::ScatteringMedium, light_consts::lux,
     },
     math::Affine2,
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
@@ -146,7 +145,9 @@ fn ground_color(x: f32, y: f32, h: f32, normal_y: f32) -> Vec3 {
     let lush = lin(0.25, 0.40, 0.13);
     let dry = lin(0.50, 0.50, 0.24);
     let dark = lin(0.17, 0.30, 0.10);
-    let mut c = lush.lerp(dry, smooth(0.45, 0.85, n1)).lerp(dark, smooth(0.55, 0.95, n2) * 0.6);
+    let mut c = lush
+        .lerp(dry, smooth(0.45, 0.85, n1))
+        .lerp(dark, smooth(0.55, 0.95, n2) * 0.6);
 
     let inside = terrain::distance_outside(x, y) <= 0.0;
     if inside {
@@ -157,9 +158,15 @@ fn ground_color(x: f32, y: f32, h: f32, normal_y: f32) -> Vec3 {
     }
     // Sable sur les plages.
     let sand = lin(0.80, 0.72, 0.53).lerp(lin(0.70, 0.62, 0.45), n2);
-    c = c.lerp(sand, 1.0 - smooth(WATER_LEVEL + 0.8, WATER_LEVEL + 2.5 + n1, h));
+    c = c.lerp(
+        sand,
+        1.0 - smooth(WATER_LEVEL + 0.8, WATER_LEVEL + 2.5 + n1, h),
+    );
     // Sous l'eau : sable mouillé plus sombre.
-    c = c.lerp(lin(0.40, 0.36, 0.26), 1.0 - smooth(WATER_LEVEL - 2.0, WATER_LEVEL, h));
+    c = c.lerp(
+        lin(0.40, 0.36, 0.26),
+        1.0 - smooth(WATER_LEVEL - 2.0, WATER_LEVEL, h),
+    );
     // Roche sur les pentes fortes et en altitude.
     let rock = lin(0.42, 0.40, 0.37).lerp(lin(0.55, 0.52, 0.48), n1);
     let steep = 1.0 - smooth(0.70, 0.86, normal_y);
@@ -228,11 +235,14 @@ fn grid_mesh(
             indices.extend_from_slice(&[a, c, b, b, c, d]);
         }
     }
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     let _ = mesh.generate_tangents();
     mesh
@@ -282,9 +292,12 @@ pub fn parcel_border_mesh(map: &Heightmap, id: i64) -> Mesh {
         }
     }
     let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -314,7 +327,8 @@ fn tile_noise(x: f32, y: f32, period: i32, seed: u32) -> f32 {
     let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
     let h = |i: i32, j: i32| {
         let (i, j) = (i.rem_euclid(period), j.rem_euclid(period));
-        let mut v = (i as u32).wrapping_mul(0x27d4_eb2d) ^ (j as u32).wrapping_mul(0x1656_67b1) ^ seed;
+        let mut v =
+            (i as u32).wrapping_mul(0x27d4_eb2d) ^ (j as u32).wrapping_mul(0x1656_67b1) ^ seed;
         v ^= v >> 15;
         v = v.wrapping_mul(0x2c1b_3c6d);
         v ^= v >> 12;
@@ -362,7 +376,9 @@ fn make_textures(
             hm[j * n + i] = f(i as f32 / size as f32, j as f32 / size as f32);
         }
     }
-    let at = |i: isize, j: isize| hm[(j.rem_euclid(n as isize) as usize) * n + i.rem_euclid(n as isize) as usize];
+    let at = |i: isize, j: isize| {
+        hm[(j.rem_euclid(n as isize) as usize) * n + i.rem_euclid(n as isize) as usize]
+    };
     let mut color = Vec::with_capacity(n * n * 4);
     let mut normal = Vec::with_capacity(n * n * 4);
     for j in 0..n as isize {
@@ -427,7 +443,8 @@ impl Rng {
 
 /// Colore tout un maillage et déforme ses sommets avec du bruit.
 fn paint(mut mesh: Mesh, color: impl Fn(Vec3) -> Vec3, wobble: f32, seed: u32) -> Mesh {
-    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+    let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    else {
         return mesh;
     };
     let mut colors = Vec::with_capacity(pos.len());
@@ -489,7 +506,9 @@ fn conifer(seed: u32) -> Mesh {
         let shade = rng.range(0.85, 1.1);
         parts.push(paint(
             m,
-            move |p| lin(0.10, 0.24, 0.12).lerp(lin(0.16, 0.32, 0.15), (p.y / h).clamp(0.0, 1.0)) * shade,
+            move |p| {
+                lin(0.10, 0.24, 0.12).lerp(lin(0.16, 0.32, 0.15), (p.y / h).clamp(0.0, 1.0)) * shade
+            },
             0.25,
             seed + k,
         ));
@@ -562,10 +581,13 @@ fn grass_tuft(seed: u32) -> Mesh {
         }
     }
     let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
 }
 
 // ---------------------------------------------------------------------------
@@ -721,7 +743,8 @@ fn setup_scenery(
                 p.spawn((
                     Mesh3d(star_mesh.clone()),
                     MeshMaterial3d(star_mat.clone()),
-                    Transform::from_translation(dir * 2500.0).with_scale(Vec3::splat(rng.range(2.5, 6.5))),
+                    Transform::from_translation(dir * 2500.0)
+                        .with_scale(Vec3::splat(rng.range(2.5, 6.5))),
                     NotShadowCaster,
                 ));
             }
@@ -915,7 +938,12 @@ fn day_night(
     // et se couche à l'ouest.
     let angle = (clock.hours - 6.0) / 24.0 * TAU;
     let tilt: f32 = 0.55; // inclinaison de la course du soleil
-    let sun_dir = Vec3::new(angle.cos(), angle.sin() * tilt.cos(), angle.sin() * tilt.sin()).normalize();
+    let sun_dir = Vec3::new(
+        angle.cos(),
+        angle.sin() * tilt.cos(),
+        angle.sin() * tilt.sin(),
+    )
+    .normalize();
     let elevation = sun_dir.y;
     let day = smooth(-0.12, 0.25, elevation);
 
@@ -924,7 +952,12 @@ fn day_night(
         light.illuminance = lux::RAW_SUNLIGHT * smooth(-0.03, 0.08, elevation);
         light.shadow_maps_enabled = elevation > 0.0;
     }
-    let moon_dir = Vec3::new(-sun_dir.x, (-sun_dir.y).max(-0.2) + 0.15, -sun_dir.z * 0.6 + 0.3).normalize();
+    let moon_dir = Vec3::new(
+        -sun_dir.x,
+        (-sun_dir.y).max(-0.2) + 0.15,
+        -sun_dir.z * 0.6 + 0.3,
+    )
+    .normalize();
     if let Ok((mut light, mut t)) = moon.single_mut() {
         *t = Transform::IDENTITY.looking_to(-moon_dir, Vec3::Y);
         light.illuminance = 25.0 * (1.0 - day) * smooth(-0.05, 0.2, moon_dir.y);
@@ -1001,7 +1034,11 @@ fn rebuild_terrain(
     }
 }
 
-fn toggle_borders(keys: Res<ButtonInput<KeyCode>>, game: Res<Game>, mut q: Query<&mut Visibility, With<ParcelBorder>>) {
+fn toggle_borders(
+    keys: Res<ButtonInput<KeyCode>>,
+    game: Res<Game>,
+    mut q: Query<&mut Visibility, With<ParcelBorder>>,
+) {
     if game.chat.is_some() || !keys.just_pressed(KeyCode::KeyP) {
         return;
     }
@@ -1026,6 +1063,9 @@ mod tests {
     #[test]
     fn allees_aux_limites_de_parcelle() {
         assert!(distance_to_path(PARCEL_SIZE, 30.0) < 0.01);
-        assert!((distance_to_path(PARCEL_SIZE / 2.0, PARCEL_SIZE / 2.0) - PARCEL_SIZE / 2.0).abs() < 0.01);
+        assert!(
+            (distance_to_path(PARCEL_SIZE / 2.0, PARCEL_SIZE / 2.0) - PARCEL_SIZE / 2.0).abs()
+                < 0.01
+        );
     }
 }
