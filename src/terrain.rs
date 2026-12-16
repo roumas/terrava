@@ -99,11 +99,11 @@ pub fn distance_outside(x: f32, y: f32) -> f32 {
 
 /// Relief « naturel » en tout point, dans la région comme au-delà.
 ///
-/// Dans la région : collines douces entre 2 et 9 m, pour pouvoir construire
+/// Dans la région : collines douces entre 1 et 13 m environ, pour pouvoir construire
 /// partout. Autour : une campagne vallonnée, puis de vraies collines au nord
 /// et à l'ouest, une côte et la mer au sud-est.
 pub fn base_height(x: f32, y: f32) -> f32 {
-    let inner = 5.0 + fbm(x / 170.0, y / 170.0, 4, 11) * 4.5;
+    let inner = 6.5 + fbm(x / 150.0, y / 150.0, 4, 11) * 6.5;
     let d = distance_outside(x, y);
     if d <= 0.0 {
         return inner;
@@ -188,7 +188,7 @@ mod tests {
     fn region_constructible_et_hors_de_l_eau() {
         let map = Heightmap::generate();
         for &h in &map.heights {
-            assert!(h > WATER_LEVEL + 0.5 && h < 12.0, "hauteur {h}");
+            assert!(h > WATER_LEVEL + 0.5 && h < 14.0, "hauteur {h}");
         }
     }
 

@@ -69,6 +69,20 @@ autre nom pour voir deux avatars se croiser.
 | Entrée | Parler (chat de région) |
 | C | Louer la parcelle où l'on se trouve (100 pièces) |
 | M | Se téléporter sur sa parcelle |
+| F1 / F2 maintenu | Avancer l'heure du jour / faire défiler les heures |
+| P | Afficher ou masquer les limites de parcelle |
+
+Le paysage est réaliste et entièrement généré par le programme (aucune
+image ni modèle externe, donc aucun problème de licence) : relief partagé
+avec le serveur (`src/terrain.rs`, une hauteur tous les 2 m), sol herbe,
+terre, sable, roche et neige, mer au sud-est et montagnes au nord, ciel
+physique (diffusion atmosphérique) avec soleil, lune, étoiles et cycle
+jour/nuit suivant l'heure du jeu, ombres, brouillard lointain, forêts,
+rochers, herbe, et avatars humanoïdes animés (`client3d/src/humanoid.rs`).
+
+Pour vérifier le rendu sans jouer : `TERRAVA_CAPTURE=image.png` enregistre
+une capture après 12 s puis quitte, `TERRAVA_HOUR=18` fixe l'heure,
+`TERRAVA_CAMERA="x,y,z,cx,cy,cz"` place la caméra.
 
 Ce qu'on voit : le terrain découpé en parcelles (vert : libre, or : à vous,
 mauve : louée par quelqu'un d'autre), une maison sur chaque parcelle louée,
