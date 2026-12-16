@@ -3,6 +3,9 @@ name = "terrava"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = [".", "client3d"]
+
 [dependencies]
 anyhow = "1.0.105"
 axum = "0.8.9"
@@ -18,3 +21,11 @@ serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+# Bevy est très lent en mode debug : on optimise les dépendances (compilées
+# une seule fois) tout en gardant une compilation rapide pour notre code.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

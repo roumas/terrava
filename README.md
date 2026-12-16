@@ -6,8 +6,8 @@ quand leur propriétaire est hors ligne**. Une boutique automatique vend, des
 voisins laissent des messages, et plus tard des cultures pousseront, sans que
 personne n'ait besoin de rester connecté.
 
-> Statut : prototype technique. Pas encore de rendu 3D, pas d'authentification
-> réelle, une seule région de 8 × 8 parcelles.
+> Statut : prototype technique. Un premier client 3D (Bevy), pas
+> d'authentification réelle, une seule région de 8 × 8 parcelles.
 
 ## Démarrage rapide
 
@@ -45,6 +45,41 @@ Exemple de sortie :
 ```
 
 Tests : `cargo test`.
+
+### Client 3D
+
+Le dossier `client3d/` contient un premier client graphique (Bevy 0.20, il
+faut rustc 1.97.1 ou plus récent : `rustup update`). Serveur lancé dans un
+autre terminal, depuis la racine du dépôt :
+
+```bash
+cargo run -p terrava-3d -- Guy
+```
+
+Le nom sert de connexion (sans mot de passe pour l'instant) : le compte est
+créé au premier lancement, puis retrouvé. Lancez un deuxième client avec un
+autre nom pour voir deux avatars se croiser.
+
+| Touche | Action |
+|---|---|
+| Z Q S D (W A S D en QWERTY) ou flèches | Marcher |
+| Maj | Courir |
+| A / E (Q / E en QWERTY) | Tourner la caméra |
+| Molette | Zoom |
+| Entrée | Parler (chat de région) |
+| C | Louer la parcelle où l'on se trouve (100 pièces) |
+| M | Se téléporter sur sa parcelle |
+
+Ce qu'on voit : le terrain découpé en parcelles (vert : libre, or : à vous,
+mauve : louée par quelqu'un d'autre), une maison sur chaque parcelle louée,
+les étals des boutiques automatiques des parcelles visitées, et tous les
+avatars connectés avec leur nom. Le serveur reste maître des positions : le
+client envoie seulement la vitesse voulue et se recale en douceur sur les
+instantanés reçus.
+
+La première compilation de Bevy prend de 10 à 20 minutes ; les suivantes
+quelques secondes. La police Inter (licence OFL, `client3d/assets/OFL.txt`)
+est intégrée au binaire pour afficher les accents.
 
 ### Configuration (variables d'environnement)
 
@@ -136,6 +171,7 @@ parcelle lui appartient et elle est toujours « allumée ».
 |---|---|---|---|
 | GET | `/time` | | Heure de jeu et accélération |
 | POST | `/accounts` | `{"name"}` | Crée un compte (1000 pièces) |
+| POST | `/login` | `{"name"}` | Retrouve le compte de ce nom, ou le crée |
 | GET | `/accounts/{id}` | | Solde du compte |
 | GET | `/parcels` | | Cadastre complet |
 | GET | `/parcels/{id}` | | Vue de la parcelle, après rattrapage |
@@ -155,8 +191,8 @@ par leur longueur (4 octets, big-endian).
 
 1. Authentification (jetons signés) au lieu de l'identifiant de compte nu.
 2. PostgreSQL et découpage en services (région, API, worker).
-3. Objets posés sur la parcelle (glTF stockés sur S3) et un premier client 3D
-   (Bevy, ou navigateur via WebTransport pour le mobile).
+3. Objets posés sur la parcelle (glTF stockés sur S3), et une version
+   navigateur ou mobile du client 3D (WebTransport).
 4. Cultures et autres mécaniques hors ligne dans `offline.rs`.
 5. Scripts utilisateurs dans une sandbox WASM (wasmtime) avec quotas.
 6. Hébergement : un serveur dédié (Hetzner ou OVH) avec Docker.
